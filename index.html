@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>2026 여군구출: 오빠 구출해줘!</title>
+
+    <meta property="og:title" content="2026 여군구출: 오빠 구출해줘!">
+    <meta property="og:description" content="위기에 빠진 여군을 구하고, 면회도 가는 오빠가 되어보세요!">
+    <meta property="og:image" content="am.com.jpg"> 
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <style>
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; position: fixed; }
+        #game-container { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+        canvas { display: block; touch-action: none; background: #000; width: 100%; height: 100%; }
+        
+        #game-info-top { position: absolute; top: env(safe-area-inset-top, 5px); width: 100%; text-align: center; z-index: 20; pointer-events: none; }
+        #game-title { color: #ffd700; font-size: 18px; margin-bottom: 3px; text-shadow: 1px 1px 3px #000; font-family: 'Arial Black', sans-serif; }
+        #mission-text { color: #00ffcc; font-size: 13px; font-weight: bold; text-shadow: 1px 1px 2px #000; }
+
+        #ui { position: absolute; top: 75px; width: 100%; display: flex; justify-content: space-around; 
+              color: #0ff; font-family: sans-serif; font-weight: bold; font-size: 14px; pointer-events: none; z-index: 10; text-shadow: 2px 2px #000; }
+        #timer-box { color: #ff0; border: 1px solid #ff0; padding: 2px 8px; border-radius: 4px; background: rgba(0,0,0,0.6); }
+        
+        /* 결과 화면 최적화: 글자 잘림 방지 */
+        #result-screen { 
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; 
+            background: rgba(0,0,0,0.9); z-index: 1000; justify-content: center; align-items: center; 
+        }
+        .modal { 
+            background: #111; border: 3px solid #ff66cc; border-radius: 20px; padding: 15px; 
+            width: 85%; max-width: 300px; max-height: 85vh; text-align: center; box-shadow: 0 0 30px #f0f;
+            display: flex; flex-direction: column; overflow-y: auto;
+        }
+        .result-img { width: 100%; max-height: 35vh; object-fit: contain; border-radius: 10px; margin: 10px 0; border: 2px solid #fff; flex-shrink: 0; }
+        .score-info { color: #fff; margin: 5px 0; font-size: 18px; }
+        .btn { 
+            display: block; width: 100%; padding: 12px; margin: 5px 0; border-radius: 10px; 
+            border: none; font-weight: bold; font-size: 16px; cursor: pointer; flex-shrink: 0;
+        }
+        #save-btn { background: #ff66cc; color: #fff; }
+        #retry-btn { background: #444; color: #eee; }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="game-info-top">
+            <h1 id="game-title">🚁 2026 여군구출: 오빠 구출해줘!</h1>
+            <div id="mission-text">📢 여군 블록을 모두 구출하세요!</div>
+        </div>
+
+        <div id="ui">
+            <div>SCORE: <span id="score-val">0</span></div>
+            <div id="timer-box"><span id="time-val">0.0</span>s</div>
+            <div style="color: #f00;">LIFE: 1</div>
+        </div>
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <div id="result-screen">
+        <div class="modal">
+            <h1 id="res-title" style="margin:0; font-size: 22px;"></h1>
+            <div id="image-container"></div>
+            <div class="score-info">
+                <div id="final-time" style="color: #ff0;"></div>
+                <div id="final-score" style="font-size: 14px;"></div>
+            </div>
+            <p id="result-msg" style="color:#fff; font-size: 13px; margin: 5px 0;"></p>
+            <button class="btn" id="save-btn">📸 기록 스샷 저장</button>
+            <button class="btn" id="retry-btn" onclick="location.reload()">다시 작전 시작</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const RARE_IMG = "am.com.jpg"; 
+        const OTHERS = ["1754961586030.jpg", "5050505050 .jpeg"];
+        const imgObjs = {};
+
+        let score = 0, startTime = Date.now(), gameRunning = true;
+        let pW, pH, pX, balls = [], bricks = [], items = [], lives = 1;
+        let ballSpeed;
+
+        let isPowerMode = false, isMagnetMode = false;
+        let powerTimer = 0, magnetTimer = 0;
+
+        const hitSound = new Audio("oppa.mp3");
+        const clearSound = new Audio("clear.mp3");
+        
+        let loaded = 0;
+        [RARE_IMG, ...OTHERS].forEach(src => {
+            imgObjs[src] = new Image();
+            imgObjs[src].src = src;
+            imgObjs[src].onload = () => { if(++loaded === 3) start(); };
+        });
+
+        function start() {
+            resize();
+            createBricks();
+            resetBall();
+            
+            const moveHandler = (e) => {
+                if(!gameRunning) return;
+                if (hitSound.paused) {
+                    hitSound.play().then(() => {
+                        hitSound.pause();
+                        hitSound.currentTime = 0;
+                    }).catch(() => {});
+                }
+
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                pX = clientX - pW / 2;
+                if(pX < 0) pX = 0;
+                if(pX > canvas.width - pW) pX = canvas.width - pW;
+                if(e.cancelable) e.preventDefault();
+            };
+
+            window.addEventListener('touchstart', moveHandler, { passive: false });
+            window.addEventListener('touchmove', moveHandler, { passive: false });
+            window.addEventListener('mousemove', moveHandler);
+            window.addEventListener('resize', resize);
+            
+            requestAnimationFrame(update);
+        }
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            // 바 크기를 기존 90%로 축소
+            pW = canvas.width * 0.315; 
+            pH = 15;
+            pX = (canvas.width - pW) / 2;
+            ballSpeed = (canvas.height * 0.007) * 0.75;
+        }
+
+        function createBricks() {
+            const cols = 8;
+            const rows = 10;
+            const bW = canvas.width / cols;
+            const bH = canvas.height * 0.035;
+            
+            for(let c=0; c<cols; c++) {
+                bricks[c] = [];
+                for(let r=0; r<rows; r++) {
+                    let isRare = (r >= 1 && r <= 3 && c >= 3 && c <= 4); 
+                    let isItem = !isRare && Math.random() < 0.08; // 아이템 확률
+                    let src = isRare ? RARE_IMG : OTHERS[Math.floor(Math.random()*OTHERS.length)];
+                    bricks[c][r] = { x: c*bW, y: r*(bH+2)+110, w: bW-4, h: bH-2, status: 1, isRare, isItem, src };
+                }
+            }
+        }
+
+        function resetBall() {
+            balls = [{ x: canvas.width/2, y: canvas.height*0.7, dx: ballSpeed * 0.8, dy: -ballSpeed, r: 8 }];
+        }
+
+        function playSound(audio) {
+            try {
+                const s = audio.cloneNode();
+                s.volume = 1.0;
+                s.play();
+            } catch(e) {}
+        }
+        
+        const itemTypes = [
+            { type: 'double', icon: '⚽⚽', color: '#ff00ff', duration: 400 },
+            { type: 'power', icon: '🔥', color: '#ff4500', duration: 400 },
+            { type: 'magnet', icon: '🧲', color: '#ff0066', duration: 500 }
+        ];
+
+        function update() {
+            if(!gameRunning) return;
+            const now = ((Date.now() - startTime) / 1000).toFixed(1);
+            document.getElementById("time-val").innerText = now;
+            
+            ctx.fillStyle = "#000";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            let rareLeft = 0;
+            bricks.forEach(col => col.forEach(b => {
+                if(b.status === 1) {
+                    if(b.isRare) {
+                        rareLeft++;
+                        ctx.drawImage(imgObjs[b.src], b.x, b.y, b.w, b.h);
+                        ctx.strokeStyle = "#ff0"; ctx.lineWidth = 2; ctx.strokeRect(b.x, b.y, b.w, b.h);
+                    } else if(b.isItem) {
+                        // 아이템 블록 복구: 🎁 표시
+                        ctx.fillStyle = "#222";
+                        ctx.fillRect(b.x, b.y, b.w, b.h);
+                        ctx.font = "16px Arial"; ctx.textAlign = "center";
+                        ctx.fillText("🎁", b.x + b.w/2, b.y + b.h/1.4); ctx.textAlign = "left";
+                    } else {
+                        ctx.drawImage(imgObjs[b.src], b.x, b.y, b.w, b.h);
+                    }
+                }
+            }));
+
+            if(rareLeft === 0) return endGame(true);
+
+            items.forEach((item, i) => {
+                item.y += 3.5;
+                ctx.font = "24px Arial"; ctx.textAlign = "center";
+                ctx.fillText(item.icon, item.x, item.y); ctx.textAlign = "left";
+
+                if (item.y > canvas.height - 40 && item.x > pX && item.x < pX + pW) {
+                    if (item.type === 'double') {
+                        balls.push({ x: pX + pW/4, y: canvas.height - 40, dx: -ballSpeed * 0.8, dy: -ballSpeed, r: 8 });
+                        balls.push({ x: pX + pW*3/4, y: canvas.height - 40, dx: ballSpeed * 0.8, dy: -ballSpeed, r: 8 });
+                    } else if (item.type === 'power') {
+                        isPowerMode = true; powerTimer = item.duration;
+                    } else if (item.type === 'magnet') {
+                        isMagnetMode = true; magnetTimer = item.duration;
+                    }
+                    items.splice(i, 1);
+                }
+                if (item.y > canvas.height) items.splice(i, 1);
+            });
+
+            if (powerTimer > 0) powerTimer--; else isPowerMode = false;
+            if (magnetTimer > 0) magnetTimer--; else isMagnetMode = false;
+
+            balls.forEach((ball, bi) => {
+                if (isMagnetMode && rareLeft > 0) {
+                    const firstRare = bricks.flat().find(b => b.isRare && b.status === 1);
+                    if (firstRare) {
+                        const targetX = firstRare.x + firstRare.w / 2;
+                        const targetY = firstRare.y + firstRare.h / 2;
+                        const angle = Math.atan2(targetY - ball.y, targetX - ball.x);
+                        ball.dx += Math.cos(angle) * 0.35;
+                        ball.dy += Math.sin(angle) * 0.35;
+                    }
+                }
+
+                ball.x += ball.dx; ball.y += ball.dy;
+                if(ball.x < ball.r || ball.x > canvas.width - ball.r) ball.dx = -ball.dx;
+                if(ball.y < ball.r) ball.dy = -ball.dy;
+
+                if(ball.y + ball.r > canvas.height - 30 && ball.x > pX && ball.x < pX + pW) {
+                    ball.dy = -Math.abs(ball.dy);
+                } else if(ball.y > canvas.height) {
+                    balls.splice(bi, 1);
+                    if(balls.length === 0) return endGame(false);
+                }
+
+                bricks.forEach(col => col.forEach(b => {
+                    if(b.status === 1 && ball.x > b.x && ball.x < b.x + b.w && ball.y > b.y && ball.y < b.y + b.h) {
+                        if (!isPowerMode) ball.dy = -ball.dy;
+                        b.status = 0; score += b.isRare ? 5000 : 100;
+                        document.getElementById("score-val").innerText = score;
+                        if(b.isRare) playSound(hitSound);
+                        if (b.isItem) {
+                            const randomItem = itemTypes[Math.floor(Math.random() * itemTypes.length)];
+                            items.push({ x: b.x + b.w/2, y: b.y, ...randomItem });
+                        }
+                    }
+                }));
+                
+                ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI*2);
+                ctx.fillStyle = isPowerMode ? "#ff4500" : (isMagnetMode ? "#ff0066" : "#00ffff");
+                ctx.fill(); ctx.closePath();
+            });
+
+            ctx.fillStyle = "#fff"; ctx.fillRect(pX, canvas.height-30, pW, pH);
+            requestAnimationFrame(update);
+        }
+
+        function endGame(win) {
+            gameRunning = false;
+            const res = document.getElementById("result-screen");
+            const title = document.getElementById("res-title");
+            const timeStr = document.getElementById("time-val").innerText;
+            
+            document.getElementById("final-time").innerText = `기록: ${timeStr}초`;
+            document.getElementById("final-score").innerText = `합계 점수: ${score}`;
+            
+            if(win) {
+                title.innerText = "작전 성공 💕"; title.style.color = "#ff66cc";
+                document.getElementById("result-msg").innerText = "오빠! 구출해줘서 고마워요!";
+                playSound(clearSound);
+            } else {
+                title.innerText = "작전 실패 🚨"; title.style.color = "#f00";
+                document.getElementById("result-msg").innerText = "오빠... 면회 안 갈래요.";
+            }
+
+            document.getElementById("image-container").innerHTML = `<img src="${win ? RARE_IMG : OTHERS[0]}" class="result-img">`;
+            res.style.display = "flex";
+        }
+
+        document.getElementById("save-btn").onclick = () => {
+            html2canvas(document.body).then(canvas => {
+                const link = document.createElement('a');
+                link.href = canvas.toDataURL("image/png");
+                link.download = `여군구출_결과.png`;
+                link.click();
+            });
+        };
+    </script>
+</body>
+</html>
